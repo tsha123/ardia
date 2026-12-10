@@ -6,6 +6,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "app:daily": "scripts/install-gpui-daily.sh",
+    "app:dev": "node scripts/gpui-dev-watch.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test && pnpm run test:root",

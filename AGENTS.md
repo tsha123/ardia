@@ -53,6 +53,7 @@ Load the relevant guide or skill on demand before starting work in that area:
 | Multi-OS test lab on Apple Silicon Macs (macOS arm64/x86_64, Tart Linux X11/Wayland, Windows 11 ARM64 VM) | `.agents/guides/test-lab.md` |
 | Worktrees, opt-in push guard, stacked PRs, PR media, landing, second-opinion reviews | `.agents/guides/git-and-prs.md` |
 | Nightly/stable releases, perf gate, site deploys, symbolication | `.agents/guides/releasing.md` |
+| Project overview, personal build, CLI setup, automation, and decisions from the December 2026 session | `.agents/guides/custom-build-session.md` |
 | Phone (iOS + Android) rules & known gaps | `apps/phone/AGENTS.md` |
 | Ardia maintainer skills (`release`, `stats`) | `.agents/skills/<name>/SKILL.md` |
 | Personal workflow and generic design, motion, or language skills | Each contributor's own user skills directory, never this repo (repo rules win on any conflict) |

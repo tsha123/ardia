@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Ghi chú đầy đủ về dự án Ardia, bản build cá nhân, CLI, tự động hóa, lệnh phát triển và cấu trúc ứng dụng/package.">
+  <title>Ardia — ghi chú dự án và bản build cá nhân</title>
+  <style>
+    :root{color-scheme:light;--ink:#25251f;--muted:#66675d;--paper:#f6f4ed;--card:#fffefa;--line:#dedbd0;--green:#386247;--green-soft:#e9f1e9;--amber:#815919;--amber-soft:#fff2d7;--code:#242821;--shadow:0 16px 45px #312e2010}
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    a{color:var(--green);text-underline-offset:3px}
+    .page{max-width:1180px;margin:auto;padding:38px 28px 80px}
+    header{padding:42px clamp(24px,6vw,72px);border:1px solid var(--line);border-radius:26px;background:linear-gradient(135deg,#fffefa 0%,#f1eee2 100%);box-shadow:var(--shadow)}
+    .eyebrow{color:var(--green);font-size:.8rem;font-weight:750;letter-spacing:.12em;text-transform:uppercase}
+    h1{max-width:800px;margin:.5rem 0 1rem;font-size:clamp(2rem,5vw,3.6rem);line-height:1.12;letter-spacing:-.04em}
+    header p{max-width:790px;margin:0;color:var(--muted);font-size:1.08rem}
+    .layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:28px;margin-top:28px;align-items:start}
+    nav{position:sticky;top:18px;padding:20px;border:1px solid var(--line);border-radius:18px;background:var(--card)}
+    nav strong{display:block;margin-bottom:9px}
+    nav a{display:block;padding:5px 0;color:var(--muted);font-size:.92rem;text-decoration:none}
+    nav a:hover{color:var(--green);text-decoration:underline}
+    main{min-width:0}
+    section{margin-bottom:20px;padding:clamp(22px,4vw,38px);border:1px solid var(--line);border-radius:20px;background:var(--card);box-shadow:var(--shadow);scroll-margin-top:20px}
+    h2{margin:0 0 14px;font-size:1.65rem;line-height:1.25;letter-spacing:-.025em}
+    h3{margin:24px 0 8px;font-size:1.13rem}
+    p{margin:10px 0}
+    ul,ol{padding-left:1.35rem}
+    li+li{margin-top:5px}
+    code{padding:.12em .38em;border-radius:5px;background:#eeece4;font: .9em ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+    pre{overflow:auto;margin:14px 0;padding:18px;border-radius:12px;background:var(--code);color:#f4f2e8;font: .9rem/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+    pre code{padding:0;background:none;color:inherit;overflow-wrap:normal}
+    .note{margin:16px 0;padding:14px 17px;border-left:4px solid var(--green);border-radius:8px;background:var(--green-soft)}
+    .caution{border-left-color:#c18c2a;background:var(--amber-soft)}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .tile{padding:15px;border:1px solid var(--line);border-radius:13px;background:#fff}
+    .tile strong{display:block;color:var(--green)}
+    table{width:100%;border-collapse:collapse;margin:14px 0;font-size:.94rem}
+    th,td{padding:10px 12px;border:1px solid var(--line);text-align:left;vertical-align:top}
+    th{background:#f0eee5}
+    footer{padding:16px 4px;color:var(--muted);font-size:.9rem}
+    @media(max-width:800px){.page{padding:16px 12px 50px}.layout{grid-template-columns:1fr}nav{position:static}.grid{grid-template-columns:1fr}header{padding:28px 23px}section{padding:23px}}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div class="eyebrow">Ghi chú dự án · cập nhật 10/12/2026</div>
+      <h1>Ardia: dự án, bản build cá nhân và CLI</h1>
+      <p>Tài liệu này gom các nội dung chính đã trao đổi: Ardia gồm những phần nào, tự build ảnh hưởng ra sao, hai lệnh dùng hằng ngày và dev có ý nghĩa gì, CLI 0.7/0.8 đã được sửa thế nào, cùng vai trò của các ứng dụng, package và script.</p>
+    </header>
+    <div class="layout">
+      <nav aria-label="Mục lục">
+        <strong>Trong trang này</strong>
+        <a href="#tom-tat">Tóm tắt dự định</a>
+        <a href="#cau-truc">Ardia gồm những gì</a>
+        <a href="#tuy-bien">Tự build ảnh hưởng gì</a>
+        <a href="#build">Hai lệnh build</a>
+        <a href="#hot-reload">Hot reload</a>
+        <a href="#cli">CLI và automation</a>
+        <a href="#cli-may">Cấu hình CLI trên máy này</a>
+        <a href="#npm">Các lệnh npm/pnpm</a>
+        <a href="#app-package">Tính năng các app/package</a>
+        <a href="#infra">Plugin và hạ tầng</a>
+        <a href="#cap-nhat">Cập nhật từ upstream</a>
+        <a href="#todo">Todo tính năng tự custom</a>
+        <a href="#trang-thai">Trạng thái kiểm chứng</a>
+      </nav>
+      <main>
+        <section id="tom-tat">
+          <h2>Tóm tắt dự định</h2>
+          <ul>
+            <li>Chỉ dùng một bản Ardia cá nhân làm trình duyệt hằng ngày; không chạy song song với bản release chính thức.</li>
+            <li>Bản dùng hằng ngày là build tối ưu, được chép vào <code>~/Applications/Ardia.app</code> để macOS và Raycast tìm thấy.</li>
+            <li>Bản dev riêng để thử code. Khi code được theo dõi thay đổi, nó build lại và khởi động lại app.</li>
+            <li>Có thể đăng nhập lại và thiết lập từ đầu. Thư mục dữ liệu mới là profile mới, nên cookie và trạng thái extension cũ không tự xuất hiện.</li>
+            <li>Dashlane là extension quan trọng; cần kiểm tra đăng nhập, tự điền mật khẩu và quyền extension trên profile của bản cá nhân.</li>
+            <li>CLI, automation và script điều khiển trình duyệt là một phần quan trọng của mục tiêu.</li>
+          </ul>
+        </section>
+        <section id="cau-truc">
+          <h2>Ardia gồm những gì?</h2>
+          <p>Đây không chỉ là một ứng dụng web. Bản desktop dùng Rust/GPUI và một Chromium framework đã được Ardia tùy biến; bên cạnh đó repo có ứng dụng điện thoại, dịch vụ, trang web, tài liệu và package dùng chung.</p>
+          <div class="grid">
+            <div class="tile"><strong><code>crates/</code></strong>Ứng dụng desktop, giao diện GPUI, tab/cửa sổ, sidebar, command bar, profile, state, plugin host, control socket và cầu nối engine.</div>
+            <div class="tile"><strong><code>engine/</code></strong>Chromium đã vá và ArdiaCore: phần native xử lý tab, trang web, extension, autofill, quyền, media và các chức năng trình duyệt.</div>
+            <div class="tile"><strong><code>apps/phone/</code></strong>Trình duyệt Expo cho iOS/Android, cùng các module native Swift/Kotlin.</div>
+            <div class="tile"><strong><code>apps/browser/</code></strong>Automation state, kiểm tra quy ước/ranh giới dữ liệu (<code>conventions.test.mjs</code>, <code>boundaries.test.mjs</code>), offline game và danh sách plugin chính thức (web UI cũ đã gỡ khi chuyển sang GPUI).</div>
+          </div>
+        </section>
+        <section id="tuy-bien">
+          <h2>Tự build ảnh hưởng gì?</h2>
+          <ul>
+            <li>Build từ repo vẫn là Ardia; hành vi phụ thuộc code và Chromium framework được đóng gói vào app.</li>
+            <li>Build desktop macOS hiện có cả phần tích hợp Chromium lẫn mã cho tab/page dùng WebKit. Tự build theo luồng này không mặc nhiên loại bỏ WebKit.</li>
+            <li>Chromium cung cấp dịch vụ như extension, mật khẩu/autofill, zoom và search engine cho những phần chạy trên Chromium.</li>
+            <li>Dashlane dự kiến hoạt động trong profile Chromium-backed. Cần kiểm tra thực tế sau khi cài extension và đăng nhập; không mặc định profile mới đã có trạng thái extension cũ.</li>
+            <li>Đăng nhập lại giải quyết việc bắt đầu bằng profile mới, nhưng không tự chuyển cookie, extension, dữ liệu cục bộ hoặc cấu hình từ profile cũ.</li>
+            <li>Build cá nhân có thể khác bản chính thức về chữ ký/notarization, nhận diện bundle, vị trí profile và kênh cập nhật. Bản build local không tự trở thành bản release đã ký/notarize.</li>
+          </ul>
+          <div class="note"><strong>Raycast launcher vs Raycast extension:</strong> chỉ cần chép <code>Ardia.app</code> vào <code>~/Applications</code> là Raycast mở/chuyển app được bình thường (không cần đổi <code>bundle_id</code>). Riêng Ardia extension trong <code>extras/raycast-ardia</code> gọi AppleScript theo ID <code>com.ardia.browser</code>, trong khi <code>build-gpui-macos.sh --brand release</code> chỉ đổi tên/icon chứ vẫn giữ <code>CFBundleIdentifier</code> là <code>dev.ardia.browser</code>. Nếu cần dùng extension tìm tab/đổi profile, nên sửa <code>BUNDLE_ID</code> ở bản build local của <code>extras/raycast-ardia</code> sang <code>dev.ardia.browser</code> thay vì đổi ID app (vì đổi ID app sang <code>com.ardia.browser</code> sẽ làm thư mục dữ liệu mặc định chuyển từ <code>Ardia GPUI</code> sang <code>com.ardia.browser</code>, lệch khỏi giá trị <code>ARDIA_DATA_DIR</code> được cấu hình trong shell).</div>
+        </section>
+        <section id="build">
+          <h2>Hai lệnh build</h2>
+          <p>Đã thêm vào <code>package.json</code>. Repo ghim pnpm, nên dùng <code>pnpm run</code>; <code>npm run</code> cũng gọi được các script này khi Node/dependencies sẵn sàng.</p>
+          <h3>Bản dùng hằng ngày</h3>
+          <pre><code>pnpm run app:daily</code></pre>
+          <p>Lệnh chạy <code>scripts/install-gpui-daily.sh</code>: build release-optimized với brand release, sau đó chép bundle qua thư mục staging vào <code>~/Applications/Ardia.app</code>. Script thay app cá nhân cũ ở đúng đường dẫn đó; không cài vào <code>/Applications</code> và không phát hành công khai.</p>
+          <h3>Bản dev để thử code</h3>
+          <pre><code>pnpm run app:dev</code></pre>
+          <p>Lệnh chạy <code>scripts/gpui-dev-watch.mjs</code>: build debug/brand dev vào <code>target/ardia-dev</code>, chạy app nền với profile riêng <code>~/Library/Caches/Ardia Dev Test</code>, rồi theo dõi thay đổi ở các Rust crate, GPUI, core Rust và package ArdiaCore. Nhấn <code>Ctrl-C</code> để dừng.</p>
+          <h3>So với lệnh cũ</h3>
+          <ul>
+            <li><code>scripts/build-gpui-macos.sh</code> đã có từ trước: build bundle, debug mặc định; thêm <code>--release</code> để tối ưu. Nó không tự cài app và không publish.</li>
+            <li><code>pnpm run build</code> ở thư mục gốc chạy Turbo cho các package trong <code>pnpm-workspace.yaml</code> (<code>core</code>, <code>plugin-sdk</code>, <code>sync</code> — đều không có script <code>build</code>); nó không build <code>apps/*</code> hay browser desktop Rust/GPUI.</li>
+            <li>Repo không có root <code>pnpm run dev</code> cho desktop. Các lệnh <code>dev</code> của site/docs/phone/dashboard/bot chỉ chạy từng dự án đó.</li>
+            <li><code>scripts/release.sh &lt;version&gt;</code> thuộc quy trình release/package; phát hành nightly công khai còn qua workflow, smoke test và perf gate.</li>
+          </ul>
+        </section>
+        <section id="hot-reload">
+          <h2>Hot reload có thật không?</h2>
+          <p>Không phải hot reload tức thời. GPUI trong repo có một phần hạ tầng hot patch, nhưng app Ardia chưa được cấu hình để dùng luồng đó. Plugin Ardia có cơ chế reload riêng.</p>
+          <p>Lệnh <code>app:dev</code> được tạo theo cách thực dụng: phát hiện file đổi → dừng app thử → Cargo build lại → mở app thử lại. Vì phải biên dịch nên vẫn mất thời gian, nhưng không cần tự gõ lại lệnh build mỗi lần.</p>
+          <div class="note caution">Watcher không build lại Chromium từ mã trong <code>engine/</code>. Thay đổi engine cần làm theo hướng dẫn build engine riêng; không chạy <code>gclient sync</code> hay <code>gn clean</code>, và không xóa cache Chromium.</div>
+        </section>
+        <section id="cli">
+          <h2>CLI và automation</h2>
+          <ul>
+            <li>Lệnh <code>ardia</code> là Command Line plugin, không phải binary của browser và không được tạo ra bởi lệnh build app Rust.</li>
+            <li>CLI cần kết nối tới Ardia đang chạy qua control endpoint/socket; phiên bản giao thức CLI và browser phải tương thích.</li>
+            <li>CLI dùng được để xem/quản lý tab và làm automation điều khiển browser. Các script có thể chuyển tiếp các tham số như <code>tabs</code>, <code>browse</code> hoặc <code>call</code>.</li>
+            <li>Lỗi trước đó xảy ra vì CLI 0.7 tìm data directory của app release cũ, trong khi app GPUI cá nhân dùng thư mục <code>Ardia GPUI</code>. Thêm đúng <code>--data-dir</code> làm lệnh chạy được.</li>
+            <li>Hiện CLI 0.8.0 là binary thật, không còn wrapper. Biến <code>ARDIA_DATA_DIR</code> mặc định được đặt trong <code>~/.zshenv</code> riêng của máy này, trừ khi caller đã tự đặt biến.</li>
+            <li>Đăng nhập lại browser không sửa được lỗi CLI tìm sai đường dẫn; đây là hai vấn đề riêng.</li>
+          </ul>
+          <div class="note">Không nhầm version CLI 0.7/0.8 với version của app browser. Chúng là hai thành phần được đánh version độc lập.</div>
+        </section>
+        <section id="cli-may">
+          <h2>Cấu hình CLI hiện tại trên máy này</h2>
+          <p>Đây là ảnh chụp trạng thái riêng của máy đã kiểm tra ngày 11/12/2026; agent trên máy khác phải kiểm tra lại trước khi dùng.</p>
+          <ul>
+            <li><code>~/.local/bin/ardia</code> là symlink trực tiếp tới <code>~/Library/Application Support/Ardia/ProgramsV3/cli/current/bin/ardia</code>; hiện <code>current</code> trỏ tới <code>0.8.0-b9b09897a106</code>.</li>
+            <li><code>~/.zshenv</code> giữ nguyên <code>ARDIA_DATA_DIR</code> nếu đã được đặt; nếu chưa thì đặt <code>~/Library/Application Support/Ardia GPUI</code>.</li>
+            <li>CLI hiện chạy phiên bản <code>0.8.0</code>. Thư mục cũ <code>Programs/cli/current</code> vẫn còn bản <code>0.8.0-personal</code>, nhưng symlink trong PATH không trỏ tới đó.</li>
+            <li><code>~/.local/bin/ardia</code> trỏ thẳng tới binary, không qua wrapper.</li>
+          </ul>
+          <p>CLI 0.8 là bản official Command Line plugin đã ghim trong repo, không phải bản 0.8 tự sửa/tự build. CLI handshake từng được kiểm tra; một đợt smoke trước đó đã chạy tabs, mở/đọc trang, JavaScript, click, userscript và hooks bằng profile scratch ẩn.</p>
+        </section>
+        <section id="npm">
+          <h2>Các lệnh npm/pnpm ở thư mục gốc</h2>
+          <table>
+            <thead><tr><th>Lệnh</th><th>Mục đích</th></tr></thead>
+            <tbody>
+              <tr><td><code>app:daily</code></td><td>Build release tối ưu và cài app cá nhân vào <code>~/Applications</code>.</td></tr>
+              <tr><td><code>app:dev</code></td><td>Watch source, build và restart app dev.</td></tr>
+              <tr><td><code>build</code></td><td>Chạy Turbo build cho các package trong <code>pnpm-workspace.yaml</code> (hiện chưa có package nào khai báo <code>build</code>).</td></tr>
+              <tr><td><code>typecheck</code></td><td>Typecheck các workspace qua Turbo.</td></tr>
+              <tr><td><code>test</code></td><td>Test workspace rồi test gốc.</td></tr>
+              <tr><td><code>test:root</code></td><td>Test script, engine helper, ArdiaCore, site và boundary checks ở repo root.</td></tr>
+              <tr><td><code>test:portable</code></td><td>Gom portable package tests, portable Mac tests và root tests.</td></tr>
+              <tr><td><code>test:portable:mac</code></td><td>Chạy portable tests cho workspace hỗ trợ.</td></tr>
+              <tr><td><code>test:portable:packages</code></td><td>Test package portable, loại trừ package sync.</td></tr>
+            </tbody>
+          </table>
+          <p>Hầu hết <code>apps/*</code>, <code>extras/*</code> và <code>infra/*</code> nằm ngoài root <code>pnpm-workspace.yaml</code>, nên chạy từ thư mục tương ứng hoặc dùng <code>pnpm -C &lt;thư-mục&gt; &lt;lệnh&gt;</code>.</p>
+          <table>
+            <thead><tr><th>Thư mục</th><th>Lệnh</th><th>Mục đích</th></tr></thead>
+            <tbody>
+              <tr><td><code>apps/site</code></td><td><code>dev</code>, <code>build</code>, <code>preview</code>, <code>check</code>, <code>deploy</code>, <code>typecheck</code></td><td>Phát triển, build/xem trước website, kiểm tra Astro/TypeScript và deploy.</td></tr>
+              <tr><td><code>apps/docs</code></td><td><code>dev</code>, <code>build</code></td><td>Xem tài liệu khi sửa và tạo site tài liệu. Package này có lockfile npm riêng.</td></tr>
+              <tr><td><code>apps/dashboard</code></td><td><code>dev</code>, <code>build</code>, <code>start</code>, <code>test</code>, <code>typecheck</code></td><td>Chạy/build dashboard, chạy server, test và kiểm tra kiểu.</td></tr>
+              <tr><td><code>apps/bot</code></td><td><code>dev</code>, <code>ask</code>, <code>build</code>, <code>start</code>, <code>typecheck</code>, <code>test</code></td><td>Chạy bot khi phát triển, hỏi từ terminal, biên dịch, chạy bản biên dịch, kiểm tra kiểu và test.</td></tr>
+              <tr><td><code>apps/phone</code></td><td><code>dev</code>, <code>android</code>, <code>typecheck</code>, <code>test</code>, <code>credits</code></td><td>Chạy Expo, build Android debug, kiểm tra kiểu, chạy test và cập nhật credits.</td></tr>
+              <tr><td><code>apps/vault</code></td><td><code>start</code>, <code>migrate</code>, <code>test</code></td><td>Chạy API Cloud Vault, chạy migration database và test dịch vụ.</td></tr>
+              <tr><td><code>apps/videos</code></td><td><code>render</code>, <code>studio</code>, <code>typecheck</code></td><td>Render video, mở Remotion Studio và kiểm tra kiểu.</td></tr>
+              <tr><td><code>extras/raycast-ardia</code></td><td><code>build</code>, <code>dev</code>, <code>lint</code>, <code>fix-lint</code>, <code>test</code></td><td>Đóng gói/chạy Raycast extension, lint, tự sửa lint và test AppleScript.</td></tr>
+              <tr><td><code>infra/feedback</code></td><td><code>start</code>, <code>local</code>, <code>test</code></td><td>Chạy dịch vụ feedback, chạy với lưu trữ local và test.</td></tr>
+              <tr><td><code>packages/core</code></td><td><code>typecheck</code>, <code>test</code></td><td>Kiểm tra kiểu và test core TypeScript dùng chung.</td></tr>
+              <tr><td><code>packages/sync</code></td><td><code>typecheck</code>, <code>test:portable</code>, <code>test:bundle</code>, <code>test</code></td><td>Kiểm tra kiểu; test sync portable; test bundle dùng trên điện thoại; chạy bộ test sync rộng hơn, gồm Rust/Swift và migration cũ.</td></tr>
+              <tr><td><code>packages/plugin-sdk</code></td><td><code>typecheck</code>, <code>test</code></td><td>Kiểm tra kiểu và test SDK plugin.</td></tr>
+              <tr><td><code>packages/shaders</code></td><td><code>typecheck</code>, <code>test</code>, <code>meadow</code></td><td>Kiểm tra kiểu, kiểm tra shader Meadow và tạo lại artifact Meadow.</td></tr>
+              <tr><td><code>packages/phone</code></td><td><code>typecheck</code></td><td>Kiểm tra kiểu của package native/shared cho điện thoại.</td></tr>
+              <tr><td><code>infra/hexclave-cli</code></td><td>Không có</td><td>Chỉ khai báo dependency Hexclave CLI.</td></tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="app-package">
+          <h2>Các app và package</h2>
+          <h3>Ứng dụng</h3>
+          <ul>
+            <li><code>crates/</code>: browser desktop Mac, giao diện, tab/cửa sổ, profile, plugin, engine bridge và điều khiển nội bộ.</li>
+            <li><code>engine/</code>: Chromium và lớp native ArdiaCore.</li>
+            <li><code>apps/browser/</code>: automation state, danh sách plugin ghim và kiểm tra quy ước/ranh giới dữ liệu (web UI cũ đã bỏ).</li>
+            <li><code>apps/phone/</code>: browser iOS/Android: duyệt, tab, search, history, library, media, privacy, sync, voice và tính năng điện thoại.</li>
+            <li><code>apps/site/</code>: landing/download, release notes, chọn nội dung theo thiết bị và analytics.</li>
+            <li><code>apps/docs/</code>: tài liệu người dùng và CLI.</li>
+            <li><code>apps/dashboard/</code>: telemetry, hiệu năng, replay và điều tra/triage.</li>
+            <li><code>apps/bot/</code>: bot hỗ trợ Discord, truy vấn nguồn Discord/GitHub/repo và theo dõi release.</li>
+            <li><code>apps/vault/</code>: API/auth cho Cloud Vault zero-knowledge; lưu envelope mã hóa.</li>
+            <li><code>apps/videos/</code>: video được dựng bằng Remotion.</li>
+          </ul>
+          <h3>Package</h3>
+          <ul>
+            <li><code>packages/core</code>: phân tích input thanh địa chỉ và gợi ý tìm kiếm.</li>
+            <li><code>packages/ardiacore</code>: giao diện dùng chung/page scripts và helper đóng gói engine.</li>
+            <li><code>packages/core-rs</code>: crypto, sync, import, update verification, migration và FFI viết bằng Rust.</li>
+            <li><code>packages/import</code>: định dạng nhập dữ liệu trình duyệt và fixtures.</li>
+            <li><code>packages/sync</code>: đồng bộ mã hóa đầu-cuối qua thư mục/provider người dùng chọn.</li>
+            <li><code>packages/plugin-sdk</code>: API/types cho plugin.</li>
+            <li><code>packages/shaders</code>: shader Meadow và nền cửa sổ.</li>
+            <li><code>packages/phone</code>: module/native views dùng bởi ứng dụng điện thoại.</li>
+          </ul>
+        </section>
+        <section id="infra">
+          <h2>Plugin, tiện ích và hạ tầng</h2>
+          <ul>
+            <li><code>extras/raycast-ardia</code>: tìm/chuyển tab và profile; mở tab/cửa sổ qua AppleScript.</li>
+            <li><code>extras/plugins/cloud-vault</code>: plugin đồng bộ với Cloud Vault.</li>
+            <li><code>extras/plugins/kitchen-sink</code>: plugin mẫu minh họa nhiều API.</li>
+            <li><code>extras/plugins/opencode-sidechat</code>: panel OpenCode bên cạnh trang.</li>
+            <li><code>extras/plugins/zen-tiling-shell</code>: ví dụ shell/layout lập trình được.</li>
+            <li><code>infra/feedback</code>: dịch vụ phản hồi; <code>infra/telemetry</code>: collector và ClickHouse.</li>
+            <li><code>infra/site</code>, <code>dashboard</code>, <code>bot</code>, <code>vault</code>: cấu hình triển khai/chạy dịch vụ tương ứng.</li>
+            <li><code>infra/hexclave-cli</code>: khai báo dependency của công cụ Hexclave CLI.</li>
+          </ul>
+        </section>
+        <section id="cap-nhat">
+          <h2>Cập nhật từ repo gốc</h2>
+          <p>Có thể tự kiểm tra upstream có release/commit mới, fetch, merge hoặc rebase, chạy check phù hợp và tạo build. Không nên tự động merge rồi phát hành không kiểm tra vì có thể gặp conflict, đổi schema/profile, thay đổi engine hoặc regression.</p>
+          <p>Nightly là bản phát hành công khai dạng prerelease: cần version, release notes, build, smoke test, quick performance gate và publish workflow. Build vào <code>~/Applications</code> chỉ là cài local, không phải nightly. Không phát hành/deploy công khai nếu người dùng chưa yêu cầu rõ.</p>
+        </section>
+        <section id="todo">
+          <h2>Todo tính năng tự custom</h2>
+          <p>Danh sách tính năng dự kiến tự làm thêm cho bản fork cá nhân (<code>origin</code>: <code>tsha123/ardia</code>; repo gốc: <code>ardia-browser/ardia</code>):</p>
+          <ol>
+            <li><strong>Tự làm auto-update từ repo gốc:</strong> dùng remote <code>upstream</code> (<code>git fetch upstream</code> → kiểm tra commit mới trên <code>ardia-browser/ardia</code>, kéo về và merge/rebase với thay đổi cá nhân rồi build lại).</li>
+            <li><strong>Khóa profile (Lock profile):</strong> thêm cơ chế khóa để bảo vệ từng profile trình duyệt.</li>
+            <li><strong>Trình quản lý mật khẩu riêng (không ưu tiên):</strong> cân nhắc tự làm trình quản lý mật khẩu tích hợp nếu về sau không muốn dùng Dashlane.</li>
+          </ol>
+        </section>
+        <section id="trang-thai">
+          <h2>Trạng thái và giới hạn đã biết</h2>
+          <ul>
+            <li>Hai lệnh <code>app:daily</code> và <code>app:dev</code> mới được thêm vào working tree trong phiên này; chưa chạy build/test để xác nhận chúng chạy hoàn chỉnh.</li>
+            <li>App hiện tại tại <code>target/ardia-personal-release/Ardia.app</code> là bản local ad-hoc-signed, release-optimized nhưng brand dev. Bản cũ từng dùng engine gần nhất; ngày 11/12/2026 đã được build lại với engine khớp HEAD và thay tại chỗ.</li>
+            <li>Cập nhật 11/12/2026: HEAD hiện tại có key <code>15fcc6d45b6e…</code>. Release gốc <code>engine-15fcc6d45b6e</code> có gói Apple Silicon; SHA-256 được xác nhận qua metadata GitHub. Vì bảng trên upstream chưa liệt kê key này, repo fork đã thêm dòng engine kèm checksum để build sau có thể tự tìm. Bản rebuild thành công đã đóng gói framework này trực tiếp bằng <code>--framework</code>.</li>
+            <li>Đã xóa build smoke CLI, fixture, engine tải tạm, Cargo cache 14 GB và bản sao CLI 0.8 dư. Giữ lại app cuối cùng và CLI đang hoạt động.</li>
+            <li>Các thư mục build/cache lớn không tự động là rác; đừng xóa cache Chromium ở <code>~/chromium-build/chromium_git/chromium/src/out</code>, đừng chạy <code>gclient sync</code> hoặc <code>gn clean</code>.</li>
+            <li>Thông tin local CLI ở trên là trạng thái theo thời điểm kiểm tra; kiểm tra lại link, version và đường dẫn trước khi sửa hoặc xóa file.</li>
+          </ul>
+          <p>Agent: xem hướng dẫn chi tiết và các ràng buộc tại <a href="../.agents/guides/custom-build-session.md">.agents/guides/custom-build-session.md</a>. Các quy tắc chung của repo nằm trong <a href="../AGENTS.md">AGENTS.md</a>.</p>
+        </section>
+      </main>
+    </div>
+    <footer>Ghi chú được lưu trong repo để agent và người dùng cùng tham khảo. Các đường dẫn trong mục CLI là đường dẫn riêng của máy đã kiểm tra, không phải cấu hình mặc định cho mọi máy.</footer>
+  </div>
+</body>
+</html>
