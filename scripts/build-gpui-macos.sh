@@ -204,6 +204,26 @@ engine_cache="${ARDIA_ENGINE_CACHE:-$HOME/Library/Caches/ardia-engines}"
 engine_cache_suffix="$(engine_cpu_suffix "$engine_cpu")"
 prebuilt_repo="${ARDIACORE_PREBUILT_REPO:-ardia-browser/ardia}"
 prebuilt_table="packages/ardiacore/$(mac_engine_table "${arch:-arm64}")"
+temporary_dirs=()
+
+cleanup() {
+  local temporary_dir
+  [[ $dry -eq 1 ]] && return 0
+  for temporary_dir in "${temporary_dirs[@]}"; do
+    [[ -d "$temporary_dir" ]] && rm -rf "$temporary_dir"
+  done
+  if [[ -n "$staging_root" && -d "$staging_root" ]]; then
+    rm -rf "$staging_root"
+  fi
+  if [[ $holding_swap -eq 1 ]]; then
+    rmdir "$swap_lock" 2>/dev/null || true
+  fi
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 prebuilt_row() {
   local key="$1" row=""
@@ -244,6 +264,7 @@ download_prebuilt() {
   asset="$(mac_engine_asset "$built" "${arch:-arm64}")"
   mkdir -p "$engine_cache"
   partial="$(mktemp -d "$engine_cache/.partial-${key:0:12}.XXXXXX")" || fail "couldn't make a download folder in $engine_cache"
+  temporary_dirs+=("$partial")
   printf 'build-gpui-macos: downloading engine %s from %s\n' "${key:0:12}" "$tag" >&2
   if ! curl -fL --connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 3 --silent --show-error -o "$partial/$asset" \
     "https://github.com/$prebuilt_repo/releases/download/$tag/$asset"; then
@@ -395,8 +416,10 @@ build_icon() {
   if [[ -f "$icon_cache" && "$icon_cache" -nt "$icon_source/Contents.json" ]]; then
     return 0
   fi
-  local iconset
-  iconset="$(mktemp -d "${TMPDIR:-/tmp}/ardia-icon.XXXXXX")/AppIcon.iconset"
+  local icon_root iconset
+  icon_root="$(mktemp -d "${TMPDIR:-/tmp}/ardia-icon.XXXXXX")" || return 1
+  temporary_dirs+=("$icon_root")
+  iconset="$icon_root/AppIcon.iconset"
   mkdir -p "$iconset" "$(dirname "$icon_cache")"
   local png name
   for png in "$icon_source"/icon_*_1x.png "$icon_source"/icon_*_2x.png; do
@@ -451,17 +474,6 @@ if [[ $dry -eq 0 ]]; then
     printf 'build-gpui-macos: warning: no node, so the pre-main library check (scripts/release/gpui-premain-dylibs.mjs) was skipped\n' >&2
   fi
 fi
-
-cleanup() {
-  [[ $dry -eq 1 ]] && return 0
-  if [[ -n "$staging_root" && -d "$staging_root" ]]; then
-    rm -rf "$staging_root"
-  fi
-  if [[ $holding_swap -eq 1 ]]; then
-    rmdir "$swap_lock" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT
 
 take_swap_lock() {
   local tries=0
@@ -519,6 +531,7 @@ styled_icon_dir="$repo/crates/ardia-app/resources"
 compile_styled_icon() {
   local name=$1 into
   into="$(mktemp -d "${TMPDIR:-/tmp}/ardia-styled-icon.XXXXXX")" || return 1
+  temporary_dirs+=("$into")
   if xcrun actool --compile "$into" --app-icon "$name" --platform macosx \
     --minimum-deployment-target 12.0 --output-partial-info-plist "$into/partial.plist" \
     "$styled_icon_dir/$name.icon" >/dev/null 2>&1 &&

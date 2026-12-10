@@ -20,7 +20,7 @@ This guide records the project overview, user decisions, local custom-build work
 - Chromium-backed Chrome services include passwords/autofill, extensions, zoom, and search engines. These are engine-backed capabilities, not features added by `npm run build`.
 - A new `ARDIA_DATA_DIR` is a new browser profile. Signing in again is a valid setup path, but cookies, local extension state, saved profile data, and other data in the old profile will not appear automatically.
 - A custom build may have different signing/notarization and update behavior from the official release. The local app build is not equivalent to a signed public release package.
-- Updating from upstream is technically automatable: check the upstream release/branch, fetch changes, merge or rebase, run relevant checks, build, then make an artifact available. Do not blindly auto-merge or auto-publish: conflicts, migrations, engine compatibility, and regressions need gates. Public release still requires explicit user authorization.
+- An upstream update is eligible only when upstream has newer code and a compatible prebuilt ArdiaCore engine for the candidate commit and this Mac's platform/architecture is actually available. Verify the engine key and published artifact; do not rely on the prebuilt table alone. If either the code or engine is missing, stay on the current version and check again later rather than advancing with an older or mismatched engine. Once both are available, integrate the changes, run relevant checks, build, and make the app available. Do not blindly auto-merge or auto-publish: conflicts, migrations, and regressions still need gates. Public release still requires explicit user authorization.
 
 ## Desktop build commands
 
@@ -38,6 +38,7 @@ pnpm run app:dev
 - Calls `scripts/install-gpui-daily.sh`.
 - Builds the GPUI app with `scripts/build-gpui-macos.sh --release --brand release --out target/ardia-daily`.
 - Copies the resulting `Ardia.app` into `~/Applications/Ardia.app` through a staging directory, replacing the previous personal app there.
+- Removes the duplicate `target/ardia-daily` build output and staging bundle after installation succeeds; the installed app remains in `~/Applications`.
 - Raycast's application launcher finds `.app` bundles in `/Applications` and `~/Applications` by path/name, so installing `~/Applications/Ardia.app` is enough to launch or switch to Ardia from Raycast without changing the bundle ID.
 - Raycast's Ardia extension (`extras/raycast-ardia/src/scripts.ts`) is separate: it targets `application id "com.ardia.browser"` via AppleScript. However, `scripts/build-gpui-macos.sh --brand release` only keeps the `"Ardia"` display name and `AppIcon`; it leaves `CFBundleIdentifier` as `dev.ardia.browser` from `crates/ardia-app/resources/Info.plist` (only `scripts/release/gpui-archive.sh` sets `com.ardia.browser`).
 - Keep `dev.ardia.browser` unless you deliberately want `com.ardia.browser`: in `crates/ardia-app/src/cli.rs`, `mac_data_folder` uses `Ardia GPUI` for `dev.ardia.browser`, whereas changing `CFBundleIdentifier` to `com.ardia.browser` shifts the default data directory to `~/Library/Application Support/com.ardia.browser` and breaks the CLI wrapper's `Ardia GPUI` default. If you need the Raycast extension's tab/profile commands on the personal build, changing `BUNDLE_ID` in a local build of `extras/raycast-ardia` to `"dev.ardia.browser"` avoids shifting the app's data directory.
@@ -49,9 +50,12 @@ pnpm run app:dev
 - Builds a debug/dev-branded app into `target/ardia-dev` and starts its executable with `--background --data-dir "$HOME/Library/Caches/Ardia Dev Test"`.
 - Watches Rust source under `crates/`, `third_party/gpui/`, `packages/core-rs/`, and `packages/ardiacore/`, plus root `Cargo.toml` and `Cargo.lock`.
 - After a source change it stops the test process, incrementally rebuilds, and starts it again. Stop the watcher with Ctrl-C.
+- The final `target/ardia-dev/Ardia.app` is retained while the watcher runs because it launches that executable. Packaging staging and temporary icon/download directories are cleaned after each build.
 - This is not instantaneous hot reload. It recompiles and restarts; it is slower than applying a live patch but simpler and dependable.
 - `engine/` is deliberately not watched. Chromium engine source changes require the documented engine build/publish workflow; rebuilding the GPUI app alone does not compile Chromium from source.
 - Repository rules require test builds to run in the background with an isolated scratch data directory. The dev loop must not use the live profile or steal focus.
+
+The macOS packager removes its partial app bundle, temporary prebuilt-engine download directories, icon compilation directories, and swap lock on exit, including build failures and handled termination signals. It keeps the final `--out` app, Cargo's `target` cache, the engine cache, and generated vendor caches for reuse. Never remove the Chromium build cache under `~/chromium-build/chromium_git/chromium/src/out`.
 
 ### Older commands and their scope
 
@@ -145,7 +149,7 @@ These are scripts present in package manifests. Root `pnpm-workspace.yaml` only 
 
 Planned personal customizations for this fork (`origin` is `https://github.com/tsha123/ardia`; upstream is `https://github.com/ardia-browser/ardia.git`):
 
-1. **Update from upstream:** Add the official repository as the `upstream` remote. Fetch and review new commits, then integrate them with this fork's custom changes in an isolated branch or worktree. Stop for conflicts or a missing matching Chromium engine; run checks and rebuild, and replace the installed personal app only after success. Do not publish automatically.
+1. **Update from upstream:** Add the official repository as the `upstream` remote. Before integrating, confirm there is newer upstream code and verify that a compatible prebuilt ArdiaCore engine for the candidate commit and this Mac's platform/architecture is published and downloadable. Proceed only when both are available; otherwise stay on the current version and check again later. Do not substitute an older or mismatched engine. Integrate the changes with this fork's custom changes in an isolated branch or worktree, stop for conflicts, run checks and rebuild, and replace the installed personal app only after success. Do not publish automatically.
 2. **Optional per-profile passcode:** Work and Personal are example names only; any profile may be selected for optional locking. Switching into a locked profile from an unlocked profile asks for that profile's passcode. Switching out to an unlocked profile does not ask. The expected behavior is to lock a profile again when leaving it, so entering it later asks again. Gate every route that can activate a locked profile, not only the profile switcher. This is an in-app access gate, not encryption of profile files or protection from someone with access to the same macOS account.
 3. **Built-in personal password manager (low priority / optional):** Potentially build a custom password manager in-house if the user prefers not to rely on Dashlane.
 

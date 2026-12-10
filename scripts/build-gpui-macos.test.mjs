@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,7 @@ function dryRun(t, ...extra) {
   return result.stdout;
 }
 
-function makeFakeTools(binDir, { failActool = false } = {}) {
+function makeFakeTools(binDir, { failActool = false, failIconutil = false } = {}) {
   const writeTool = (name, body) => {
     const file = join(binDir, name);
     writeFileSync(file, `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n`);
@@ -48,7 +48,10 @@ function makeFakeTools(binDir, { failActool = false } = {}) {
 fi
 exit 1`,
   );
-  writeTool("iconutil", `out=""\nwhile [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && { out="$2"; shift 2; } || shift; done\nprintf flat-icns > "$out"`);
+  writeTool(
+    "iconutil",
+    `${failIconutil ? "exit 1\n" : ""}out=""\nwhile [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && { out="$2"; shift 2; } || shift; done\nprintf flat-icns > "$out"`,
+  );
   writeTool("otool", `echo "@executable_path/../Frameworks"`);
   writeTool("install_name_tool", `exit 0`);
   writeTool("codesign", `exit 0`);
@@ -62,18 +65,20 @@ function realPackage(t, extra, opts = {}) {
   const debugDir = join(target, "debug");
   const binDir = join(work, "bin");
   const out = join(work, "out");
+  const temp = join(work, "tmp");
   mkdirSync(debugDir, { recursive: true });
   mkdirSync(binDir, { recursive: true });
+  mkdirSync(temp, { recursive: true });
   writeFileSync(join(debugDir, "ardia"), "stub-ardia");
   chmodSync(join(debugDir, "ardia"), 0o755);
   makeFakeTools(binDir, opts);
   const result = spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", out, ...extra], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
+    env: { ...process.env, CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}`, TMPDIR: temp },
   });
-  assert.equal(result.status, 0, result.stderr);
-  return { app: join(out, "Ardia.app"), stderr: result.stderr };
+  if (!opts.expectFailure) assert.equal(result.status, 0, result.stderr);
+  return { app: join(out, "Ardia.app"), out, temp, status: result.status, stderr: result.stderr };
 }
 
 function plistValue(app, key) {
@@ -123,6 +128,14 @@ test("when actool fails, release packaging keeps the flat AppIcon.icns and drops
   assert.equal(plistValue(app, "CFBundleIconFile"), "AppIcon");
   assert.equal(plistValue(app, "CFBundleIconName"), null);
   assert.match(stderr, /AppIcon\.icon could not be compiled/);
+});
+
+test("packaging failure removes temporary icon and app staging directories", onMac, (t) => {
+  const { app, out, temp, status } = realPackage(t, [], { failIconutil: true, expectFailure: true });
+  assert.notEqual(status, 0);
+  assert.equal(existsSync(app), false);
+  assert.deepEqual(readdirSync(out), []);
+  assert.deepEqual(readdirSync(temp), []);
 });
 
 function planBuild(t, env, ...extra) {
