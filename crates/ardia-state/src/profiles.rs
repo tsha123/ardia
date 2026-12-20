@@ -250,6 +250,13 @@ pub struct Profile {
     pub sync_tabs: bool,
     #[serde(
         default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub passcode_enabled: bool,
+    #[serde(
+        default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "json::lenient"
     )]
@@ -284,6 +291,7 @@ impl Profile {
             pinned_collapsed: None,
             share_top_apps: false,
             sync_tabs: false,
+            passcode_enabled: false,
             password_manager: None,
             containers,
             extra: Fields::new(),
@@ -398,6 +406,26 @@ mod tests {
         assert_eq!(out["syncTabs"], json!(true));
         assert!(out.get("shareTopApps").is_none());
         assert_eq!(out["createdAt"], json!(1795539679330u64));
+    }
+
+    #[test]
+    fn passcode_lock_defaults_off_and_persists_when_enabled() {
+        let mut row = real_profile();
+        let profile: Profile = serde_json::from_value(row.clone()).unwrap();
+        assert!(!profile.passcode_enabled);
+        assert!(
+            serde_json::to_value(profile)
+                .unwrap()
+                .get("passcodeEnabled")
+                .is_none()
+        );
+        row["passcodeEnabled"] = json!(true);
+        let profile: Profile = serde_json::from_value(row).unwrap();
+        assert!(profile.passcode_enabled);
+        assert_eq!(
+            serde_json::to_value(profile).unwrap()["passcodeEnabled"],
+            json!(true)
+        );
     }
 
     #[test]

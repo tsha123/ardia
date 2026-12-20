@@ -193,6 +193,26 @@ pub enum CaptureCommand {
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn profile_passcode_authorized(&self, _window: &WindowId, _profile: &ProfileId) -> bool {
+        false
+    }
+    fn verify_profile_passcode_and_unlock(
+        &self,
+        _window: WindowId,
+        _profile: &ProfileId,
+        _passcode: &str,
+    ) -> Result<bool, String> {
+        Err("This app host doesn't support profile passcodes.".to_owned())
+    }
+    fn configure_profile_passcode(
+        &self,
+        _window: &WindowId,
+        _profile: &ProfileId,
+        _current: Option<&str>,
+        _new: Option<&str>,
+    ) -> Result<(), String> {
+        Err("This app host doesn't support profile passcodes.".to_owned())
+    }
     fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
         self.dispatch(Action::SleepTabs { tabs });
     }

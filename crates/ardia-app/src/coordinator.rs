@@ -504,6 +504,9 @@ pub struct AppCoordinator {
     pub(crate) key_history: Mutex<crate::undo_reopen::KeyHistory>,
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
+    profile_passcodes: crate::profile_passcodes::ProfilePasscodes,
+    unlocked_profiles:
+        Mutex<std::collections::HashSet<(ardia_state::WindowId, ardia_state::ProfileId)>>,
     waker: Mutex<Option<Waker>>,
     touched: Mutex<HashSet<WindowId>>,
     dirty: AtomicBool,
@@ -592,6 +595,12 @@ fn launch_cards(state: &ardia_state::BrowserState) -> HashSet<TabId> {
         .collect()
 }
 
+struct UnlockCleanup {
+    closing_window: Option<WindowId>,
+    deleting_profile: Option<ProfileId>,
+    deleting_passcode: Option<ProfileId>,
+}
+
 impl AppCoordinator {
     pub fn new(
         store: Arc<BrowserStore>,
@@ -637,6 +646,8 @@ impl AppCoordinator {
             key_history: Mutex::default(),
             jobs: Mutex::new(VecDeque::new()),
             feed,
+            profile_passcodes: crate::profile_passcodes::ProfilePasscodes::for_launch(),
+            unlocked_profiles: Mutex::default(),
             waker: Mutex::new(None),
             touched: Mutex::new(HashSet::new()),
             dirty: AtomicBool::new(true),
@@ -1596,6 +1607,11 @@ impl AppCoordinator {
 
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
         let name = action_name(&action);
+        if let Err(problem) = self.require_profile_access(&action) {
+            log::warn!("{name} changed nothing: {problem}");
+            return None;
+        }
+        let unlock_cleanup = self.unlock_cleanup_for(&action);
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
             Action::DeleteProfile { .. }
@@ -1610,6 +1626,7 @@ impl AppCoordinator {
         };
         match self.store.dispatch(action) {
             Ok(outcome) => {
+                self.apply_unlock_cleanup(unlock_cleanup);
                 self.prune_hard_reloads();
                 self.cancel_ended_downloads(&outcome);
                 self.retire_unloaded(&closing.unloaded);
@@ -1620,6 +1637,129 @@ impl AppCoordinator {
                 log::debug!("{name} changed nothing: {problem}");
                 None
             }
+        }
+    }
+
+    fn unlock_cleanup_for(&self, action: &Action) -> UnlockCleanup {
+        UnlockCleanup {
+            closing_window: match action {
+                Action::CloseWindow { window } => Some(window.clone()),
+                _ => None,
+            },
+            deleting_profile: match action {
+                Action::DeleteProfile { profile } => Some(profile.clone()),
+                _ => None,
+            },
+            deleting_passcode: self.passcode_deleted_by(action),
+        }
+    }
+
+    fn apply_unlock_cleanup(&self, cleanup: UnlockCleanup) {
+        if let Some(window) = cleanup.closing_window {
+            self.unlocked_profiles
+                .lock()
+                .retain(|(open, _)| open != &window);
+        }
+        if let Some(profile) = cleanup.deleting_profile {
+            self.unlocked_profiles
+                .lock()
+                .retain(|(_, unlocked)| unlocked != &profile);
+        }
+        if let Some(profile) = cleanup.deleting_passcode {
+            self.remove_profile_passcode(profile);
+        }
+    }
+
+    fn passcode_deleted_by(&self, action: &Action) -> Option<ProfileId> {
+        match action {
+            Action::DeleteProfile { profile }
+                if self.store.read(|state| {
+                    state
+                        .profile(profile.as_str())
+                        .is_some_and(|found| found.passcode_enabled)
+                }) =>
+            {
+                Some(profile.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn remove_profile_passcode(&self, profile: ProfileId) {
+        let passcodes = self.profile_passcodes.clone();
+        if let Err(problem) = crate::counted::thread_under(
+            "profile-passcode-cleanup",
+            crate::counted::token(),
+            move || {
+                if let Err(problem) = passcodes.remove(&profile) {
+                    log::warn!("the deleted profile's passcode couldn't be removed: {problem}");
+                }
+            },
+        ) {
+            log::warn!("the deleted profile's passcode cleanup couldn't start: {problem}");
+        }
+    }
+
+    fn verify_profile_passcode(&self, profile: &ProfileId, passcode: &str) -> Result<bool, String> {
+        let result = self.profile_passcodes.verify(profile, passcode);
+        match &result {
+            Ok(true) => ardia_telemetry::counts::count("profile_passcode_verifications"),
+            Ok(false) => ardia_telemetry::counts::count("profile_passcode_rejections"),
+            Err(_) => ardia_telemetry::counts::count("profile_passcode_errors"),
+        }
+        result
+    }
+
+    fn require_profile_access(&self, action: &Action) -> Result<(), ardia_state::ActionError> {
+        let state = self.store.snapshot();
+        match action {
+            Action::SwitchProfile { window, profile }
+                if state
+                    .profile(profile.as_str())
+                    .is_some_and(|found| found.passcode_enabled) =>
+            {
+                if self
+                    .unlocked_profiles
+                    .lock()
+                    .contains(&(window.clone(), profile.clone()))
+                {
+                    Ok(())
+                } else {
+                    Err(ardia_state::ActionError::LockedProfile(profile.to_string()))
+                }
+            }
+            Action::OpenWindow { kind, profile, .. } => {
+                let focused = (*kind != WindowKind::LittleArdia)
+                    .then(|| state.focus_order.first())
+                    .flatten()
+                    .and_then(|id| state.window(id.as_str()))
+                    .map(|window| {
+                        if window.profile_id.is_incognito() {
+                            window.profile_id.incognito_original()
+                        } else {
+                            window.profile_id.clone()
+                        }
+                    });
+                let target = profile
+                    .clone()
+                    .or(focused)
+                    .filter(|id| state.profile(id.as_str()).is_some())
+                    .unwrap_or_else(|| state.last_active_profile());
+                let target = if target.is_incognito() {
+                    target.incognito_original()
+                } else {
+                    target
+                };
+                if state
+                    .profile(target.as_str())
+                    .is_some_and(|found| found.passcode_enabled)
+                {
+                    Err(ardia_state::ActionError::LockedProfile(target.to_string()))
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Ok(()),
         }
     }
 
@@ -1667,6 +1807,16 @@ impl AppCoordinator {
             crate::control_decide::Gated::Proceed(action) => action,
             crate::control_decide::Gated::Done(outcome) => return Ok(outcome),
             crate::control_decide::Gated::Fail(err) => return Err(err),
+        };
+        self.require_profile_access(&action)?;
+        let unlock_cleanup = self.unlock_cleanup_for(&action);
+        let leaving_profile = match &action {
+            Action::SwitchProfile { window, profile } => self.store.read(|state| {
+                state
+                    .window(window.as_str())
+                    .map(|found| (window.clone(), found.profile_id.clone(), profile.clone()))
+            }),
+            _ => None,
         };
         if self.guard_shared_removal(&action) {
             return Ok(Outcome::default());
@@ -1731,6 +1881,17 @@ impl AppCoordinator {
         };
         let arranged = self.arrangement_before(&action);
         let outcome = self.store.dispatch(action)?;
+        if let Some((window, previous, next)) = leaving_profile
+            && previous != next
+            && self.store.read(|state| {
+                state
+                    .profile(previous.as_str())
+                    .is_some_and(|profile| profile.passcode_enabled)
+            })
+        {
+            self.unlocked_profiles.lock().remove(&(window, previous));
+        }
+        self.apply_unlock_cleanup(unlock_cleanup);
         if let Some(before) = arranged {
             self.remember_move(before);
         }
@@ -4428,8 +4589,136 @@ impl UiHost for AppCoordinator {
                 }
             }
             Ok(_) => {}
+            Err(problem @ ActionError::LockedProfile(_)) => {
+                log::warn!("{name} changed nothing: {problem}");
+            }
             Err(problem) => log::debug!("{name} changed nothing: {problem}"),
         }
+    }
+
+    fn profile_passcode_authorized(
+        &self,
+        window: &ardia_state::WindowId,
+        profile: &ardia_state::ProfileId,
+    ) -> bool {
+        self.unlocked_profiles
+            .lock()
+            .contains(&(window.clone(), profile.clone()))
+    }
+
+    fn verify_profile_passcode_and_unlock(
+        &self,
+        window: ardia_state::WindowId,
+        profile: &ardia_state::ProfileId,
+        passcode: &str,
+    ) -> Result<bool, String> {
+        let state = self.store.snapshot();
+        if !state
+            .profile(profile.as_str())
+            .is_some_and(|found| found.passcode_enabled)
+        {
+            return Err("This profile doesn't have a passcode.".to_owned());
+        }
+        let verified = self.verify_profile_passcode(profile, passcode)?;
+        if verified {
+            self.unlocked_profiles
+                .lock()
+                .insert((window, profile.clone()));
+        }
+        Ok(verified)
+    }
+
+    fn configure_profile_passcode(
+        &self,
+        window: &ardia_state::WindowId,
+        profile: &ardia_state::ProfileId,
+        current: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<(), String> {
+        let state = self.store.snapshot();
+        let enabled = state
+            .profile(profile.as_str())
+            .ok_or_else(|| "This profile no longer exists.".to_owned())?
+            .passcode_enabled;
+        if enabled {
+            let current = current
+                .ok_or_else(|| "Enter the current passcode to change or remove it.".to_owned())?;
+            if !self.verify_profile_passcode(profile, current)? {
+                return Err("The current passcode is incorrect.".to_owned());
+            }
+        } else if current.is_some() {
+            return Err("This profile doesn't have a current passcode.".to_owned());
+        }
+        match new {
+            Some(passcode) => {
+                if let Err(problem) = self.profile_passcodes.set(profile, passcode) {
+                    ardia_telemetry::counts::count("profile_passcode_errors");
+                    return Err(problem);
+                }
+                ardia_telemetry::counts::count("profile_passcode_updates");
+                if !enabled
+                    && let Err(problem) = self.store.dispatch(Action::UpdateProfile {
+                        profile: profile.clone(),
+                        patch: ardia_state::ProfilePatch {
+                            passcode_enabled: Some(true),
+                            ..ardia_state::ProfilePatch::default()
+                        },
+                    })
+                {
+                    ardia_telemetry::counts::count("profile_passcode_errors");
+                    if let Err(cleanup) = self.profile_passcodes.remove(profile) {
+                        log::warn!(
+                            "an uncommitted profile passcode couldn't be removed: {cleanup}"
+                        );
+                    }
+                    return Err(format!("The profile lock couldn't be enabled: {problem}"));
+                }
+                if state
+                    .window(window.as_str())
+                    .is_some_and(|found| found.profile_id == *profile)
+                {
+                    self.unlocked_profiles
+                        .lock()
+                        .insert((window.clone(), profile.clone()));
+                }
+            }
+            None => {
+                if !enabled {
+                    return Err("This profile doesn't have a passcode to remove.".to_owned());
+                }
+                let verifier = match self.profile_passcodes.backup(profile) {
+                    Ok(verifier) => verifier,
+                    Err(problem) => {
+                        ardia_telemetry::counts::count("profile_passcode_errors");
+                        return Err(problem);
+                    }
+                };
+                if let Err(problem) = self.profile_passcodes.remove(profile) {
+                    ardia_telemetry::counts::count("profile_passcode_errors");
+                    return Err(problem);
+                }
+                if let Err(problem) = self.store.dispatch(Action::UpdateProfile {
+                    profile: profile.clone(),
+                    patch: ardia_state::ProfilePatch {
+                        passcode_enabled: Some(false),
+                        ..ardia_state::ProfilePatch::default()
+                    },
+                }) {
+                    ardia_telemetry::counts::count("profile_passcode_errors");
+                    return match self.profile_passcodes.restore(profile, &verifier) {
+                        Ok(()) => Err(format!("The profile lock couldn't be removed: {problem}")),
+                        Err(restore) => Err(format!(
+                            "The profile lock couldn't be removed: {problem}. The verifier also couldn't be restored: {restore}"
+                        )),
+                    };
+                }
+                self.unlocked_profiles
+                    .lock()
+                    .retain(|(_, unlocked)| unlocked != profile);
+                ardia_telemetry::counts::count("profile_passcode_removals");
+            }
+        }
+        Ok(())
     }
 
     fn note_typed_navigation(&self, tab: &TabId, url: &str) {
@@ -6626,6 +6915,71 @@ mod tests {
         let engine: Arc<dyn BrowserEngine> = mock.clone();
         let app = AppCoordinator::new(store, engine, config);
         (app, mock)
+    }
+
+    #[test]
+    fn locked_profiles_require_window_authorization_and_reject_open_windows() {
+        let (app, _) = unstarted_app("profile-passcode-guard");
+        let profile = app
+            .store
+            .dispatch(Action::CreateProfile {
+                name: "Work".to_owned(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let window = app
+            .store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        app.store
+            .dispatch(Action::UpdateProfile {
+                profile: profile.clone(),
+                patch: ardia_state::ProfilePatch {
+                    passcode_enabled: Some(true),
+                    ..ardia_state::ProfilePatch::default()
+                },
+            })
+            .unwrap();
+        let switch = Action::SwitchProfile {
+            window: window.clone(),
+            profile: profile.clone(),
+        };
+        assert_eq!(
+            app.require_profile_access(&switch),
+            Err(ActionError::LockedProfile(profile.to_string()))
+        );
+        app.unlocked_profiles
+            .lock()
+            .insert((window, profile.clone()));
+        assert!(app.require_profile_access(&switch).is_ok());
+        assert_eq!(
+            app.require_profile_access(&Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: None,
+                frame: None,
+            }),
+            Err(ActionError::LockedProfile(profile.to_string()))
+        );
+        assert_eq!(
+            app.require_profile_access(&Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            }),
+            Err(ActionError::LockedProfile(profile.to_string()))
+        );
     }
 
     #[cfg(not(target_os = "macos"))]

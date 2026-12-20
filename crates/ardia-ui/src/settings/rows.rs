@@ -149,6 +149,7 @@ pub enum Custom {
     PluginList,
     ProfileName,
     ProfileIcon,
+    ProfilePasscode,
     ProfileSync,
     OpenAtLogin,
     DownloadsFolder,
@@ -783,6 +784,9 @@ pub const ROWS: &[Row] = &[
         .keys("profile name rename"),
     row("profiles.icon", Profiles, "This profile", "Icon", Control::Custom(C::ProfileIcon))
         .keys("profile icon emoji symbol"),
+    row("profiles.passcode", Profiles, "This profile", "Passcode", Control::Custom(C::ProfilePasscode))
+        .says("Ask for a passcode when switching back to this profile. Stored on this device only.")
+        .keys("lock profile passcode password security"),
     row("profiles.syncThisProfile", Profiles, "This profile", "Sync this profile", Control::Custom(C::ProfileSync))
         .keys("sync profile sync")
         .when(When::SyncOn, "Turn on Sync to use this"),

@@ -69,6 +69,8 @@ pub enum ActionError {
     NoTab(String),
     #[error("there is no profile {0}")]
     NoProfile(String),
+    #[error("profile {0} is locked")]
+    LockedProfile(String),
     #[error("there is no group {0}")]
     NoGroup(String),
     #[error("there is no split {0}")]

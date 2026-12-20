@@ -823,6 +823,112 @@ fn profile_icon_picker_shared_top_apps_and_new_tab_url(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn profile_passcode_is_available_in_profile_settings(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |_| {});
+    assert!(bounds(&mut v, "profile-passcode-setting").size.width > px(0.));
+
+    click(&mut v, "profile-passcode-setting");
+
+    let open = handle
+        .read_with(cx, |view, cx| view.people.read(cx).is_open())
+        .expect("settings open");
+    assert!(open, "the passcode settings sheet opens");
+    assert!(bounds(&mut v, "profile-passcode").size.width > px(0.));
+
+    let profile = first_profile(&host);
+    assert!(
+        host.store()
+            .snapshot()
+            .profile(profile.as_str())
+            .is_some_and(|found| !found.passcode_enabled)
+    );
+}
+
+#[gpui::test]
+fn canceling_a_profile_switch_closes_the_unlock_prompt(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |h| add_profiles(h, &["Side"]));
+    let profiles = host.store().snapshot().profile_order.clone();
+    let active = host.store().snapshot().last_active_profile();
+    let target = profiles[1].clone();
+
+    handle
+        .update(cx, |view, window, cx| {
+            view.people.update(cx, |layer, cx| {
+                layer.require_unlock(target, true, window, cx)
+            })
+        })
+        .expect("settings open");
+    v.run_until_parked();
+
+    assert!(bounds(&mut v, "unlock-profile").size.width > px(0.));
+    click(&mut v, "cancel-profile-unlock");
+
+    assert!(v.debug_bounds("unlock-profile").is_none());
+    assert_eq!(host.store().snapshot().last_active_profile(), active);
+}
+
+#[gpui::test]
+fn escape_closes_the_profile_passcode_form(cx: &mut TestAppContext) {
+    let (_, handle, mut v) = settings(cx, |_| {});
+    click(&mut v, "profile-passcode-setting");
+    assert!(bounds(&mut v, "profile-passcode").size.width > px(0.));
+
+    press(handle, &mut v, "escape");
+
+    assert!(
+        v.debug_bounds("profile-passcode").is_none(),
+        "Escape closes the passcode form"
+    );
+}
+
+#[gpui::test]
+fn escape_cancels_a_profile_switch_unlock_prompt(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |h| add_profiles(h, &["Side"]));
+    let profiles = host.store().snapshot().profile_order.clone();
+    let active = host.store().snapshot().last_active_profile();
+    let target = profiles[1].clone();
+
+    handle
+        .update(cx, |view, window, cx| {
+            view.people.update(cx, |layer, cx| {
+                layer.require_unlock(target, true, window, cx)
+            })
+        })
+        .expect("settings open");
+    v.run_until_parked();
+
+    press(handle, &mut v, "escape");
+
+    assert!(
+        v.debug_bounds("unlock-profile").is_none(),
+        "Escape cancels the profile switch prompt"
+    );
+    assert_eq!(host.store().snapshot().last_active_profile(), active);
+}
+
+#[gpui::test]
+fn escape_does_not_dismiss_a_locked_active_profile(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |h| add_profiles(h, &["Side"]));
+    let target = host.store().snapshot().profile_order[1].clone();
+
+    handle
+        .update(cx, |view, window, cx| {
+            view.people.update(cx, |layer, cx| {
+                layer.require_unlock(target, false, window, cx)
+            })
+        })
+        .expect("settings open");
+    v.run_until_parked();
+
+    press(handle, &mut v, "escape");
+
+    assert!(
+        bounds(&mut v, "unlock-profile").size.width > px(0.),
+        "Escape keeps the locked profile covered"
+    );
+}
+
+#[gpui::test]
 fn dragging_the_settings_noise_slider_keeps_full_grain_on_the_inactive_browser_sidebar(
     cx: &mut TestAppContext,
 ) {

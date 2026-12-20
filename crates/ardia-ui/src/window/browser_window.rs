@@ -769,6 +769,9 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn dispatch(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prompt_for_profile_unlock(&action, window, cx) {
+            return;
+        }
         if self.peek_motion_takes(&action, cx) {
             return;
         }
@@ -776,6 +779,37 @@ impl BrowserWindowView {
         note_nested_grouping(&self.state, &action);
         self.host.dispatch(action);
         self.on_store(Topics::ALL, window, cx);
+    }
+
+    fn prompt_for_profile_unlock(
+        &mut self,
+        action: &Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Action::SwitchProfile {
+            window: target,
+            profile,
+        } = action
+        else {
+            return false;
+        };
+        if target != &self.window_id
+            || !self
+                .state
+                .profile(profile.as_str())
+                .is_some_and(|found| found.passcode_enabled)
+            || self
+                .host
+                .profile_passcode_authorized(&self.window_id, profile)
+        {
+            return false;
+        }
+        let profile = profile.clone();
+        self.people.update(cx, |layer, cx| {
+            layer.require_unlock(profile, true, window, cx)
+        });
+        true
     }
 
     fn commit_rename_before_profile_switch(
@@ -1658,6 +1692,11 @@ impl BrowserWindowView {
                 window,
                 cx,
             );
+            return;
+        }
+        if let Msg::Store(action) = &msg
+            && self.prompt_for_profile_unlock(action, window, cx)
+        {
             return;
         }
         if let Msg::Store(action) = &msg {
@@ -5462,6 +5501,24 @@ impl BrowserWindowView {
         let Some(browser) = state.window(self.window_id.as_str()).cloned() else {
             return div().id("browser-window").into_any_element();
         };
+        if !browser.profile_id.is_incognito()
+            && state
+                .profile(browser.profile_id.as_str())
+                .is_some_and(|profile| profile.passcode_enabled)
+            && !self
+                .host
+                .profile_passcode_authorized(&self.window_id, &browser.profile_id)
+        {
+            let profile = browser.profile_id.clone();
+            self.people.update(cx, |layer, cx| {
+                layer.require_unlock(profile, false, window, cx)
+            });
+            return div()
+                .id("browser-window")
+                .size_full()
+                .child(self.people.clone())
+                .into_any_element();
+        }
         let private = browser.kind == ardia_state::windows::WindowKind::Incognito
             || browser.profile_id.is_incognito();
         crate::chrome_slots::note_private_window(self.window_id.as_str(), private);

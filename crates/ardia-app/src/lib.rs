@@ -158,6 +158,7 @@ pub mod power_up;
 pub mod premain;
 pub mod private_folder;
 pub mod private_pasteboard;
+pub mod profile_passcodes;
 pub mod profile_sync;
 pub mod profiling;
 pub mod program_control;

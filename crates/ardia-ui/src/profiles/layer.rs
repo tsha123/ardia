@@ -15,6 +15,7 @@ use crate::icon_picker::{
 };
 use crate::look::{Look, Palette};
 use crate::primitives::controls::{ButtonKind, PushButton, Toggle};
+use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, TextInput, focus_input};
 use crate::profiles::create::{
     self, CreateForm, SHEET_WIDTH, SUBTITLE, SWATCH_GAP, TITLE, chosen_name, selected_group,
@@ -34,6 +35,7 @@ pub enum PeopleMsg {
     CreateProfile,
     CreateProfileMovingTabs(Vec<ardia_state::TabId>),
     Rename(ProfileId),
+    ConfigurePasscode(ProfileId),
     OpenIconPicker {
         profile: ProfileId,
         place: ProfilePlace,
@@ -57,6 +59,25 @@ struct RenameSheet {
     _input: Subscription,
 }
 
+struct UnlockSheet {
+    profile: ProfileId,
+    input: Entity<TextInput>,
+    switch_after_unlock: bool,
+    busy: bool,
+    error: Option<String>,
+    _input: Subscription,
+}
+
+struct PasscodeSheet {
+    profile: ProfileId,
+    current: Option<Entity<TextInput>>,
+    new: Entity<TextInput>,
+    confirmation: Entity<TextInput>,
+    busy: bool,
+    error: Option<String>,
+    _inputs: Vec<Subscription>,
+}
+
 struct Picker {
     profile: ProfileId,
     live_folder: Option<String>,
@@ -70,6 +91,8 @@ pub struct PeopleLayer {
     anchor: Option<Anchor>,
     create: Option<CreateSheet>,
     rename: Option<RenameSheet>,
+    unlock: Option<UnlockSheet>,
+    passcode: Option<PasscodeSheet>,
     picker: Option<Picker>,
     opener: Option<gpui::FocusHandle>,
 }
@@ -94,6 +117,8 @@ impl PeopleLayer {
             anchor: None,
             create: None,
             rename: None,
+            unlock: None,
+            passcode: None,
             picker: None,
             opener: None,
         }
@@ -108,7 +133,11 @@ impl PeopleLayer {
     }
 
     pub fn is_open(&self) -> bool {
-        self.create.is_some() || self.rename.is_some() || self.picker.is_some()
+        self.create.is_some()
+            || self.rename.is_some()
+            || self.unlock.is_some()
+            || self.passcode.is_some()
+            || self.picker.is_some()
     }
 
     pub fn creating(&self) -> bool {
@@ -145,6 +174,7 @@ impl PeopleLayer {
             PeopleMsg::CreateProfile => self.open_create(Vec::new(), window, cx),
             PeopleMsg::CreateProfileMovingTabs(tabs) => self.open_create(tabs, window, cx),
             PeopleMsg::Rename(profile) => self.open_rename(profile, window, cx),
+            PeopleMsg::ConfigurePasscode(profile) => self.open_passcode(profile, window, cx),
             PeopleMsg::OpenIconPicker { profile, place } => {
                 self.open_picker(profile, place, window, cx)
             }
@@ -156,10 +186,240 @@ impl PeopleLayer {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.passcode.as_ref().is_some_and(|sheet| sheet.busy)
+            || self
+                .unlock
+                .as_ref()
+                .is_some_and(|sheet| sheet.switch_after_unlock && sheet.busy)
+        {
+            return;
+        }
         self.create = None;
         self.rename = None;
+        if self
+            .unlock
+            .as_ref()
+            .is_some_and(|sheet| sheet.switch_after_unlock)
+        {
+            self.unlock = None;
+        }
+        self.passcode = None;
         self.picker = None;
         cx.notify();
+    }
+
+    pub fn require_unlock(
+        &mut self,
+        profile: ProfileId,
+        switch_after_unlock: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = self
+            .unlock
+            .as_mut()
+            .filter(|sheet| sheet.profile == profile)
+        {
+            sheet.switch_after_unlock |= switch_after_unlock;
+            return;
+        }
+        let p = self.look(window).p;
+        let input = secure_input("Passcode", &p, cx);
+        let subscription =
+            cx.subscribe_in(&input, window, |layer, _, event, window, cx| match event {
+                InputEvent::Submit(_) => layer.submit_unlock(window, cx),
+                InputEvent::Cancel => layer.cancel_unlock(cx),
+                _ => {}
+            });
+        self.create = None;
+        self.rename = None;
+        self.passcode = None;
+        self.picker = None;
+        self.remember_opener(window, cx);
+        focus_input(&input, window, cx);
+        self.unlock = Some(UnlockSheet {
+            profile,
+            input,
+            switch_after_unlock,
+            busy: false,
+            error: None,
+            _input: subscription,
+        });
+        cx.notify();
+    }
+
+    fn cancel_unlock(&mut self, cx: &mut Context<Self>) {
+        if self
+            .unlock
+            .as_ref()
+            .is_some_and(|sheet| sheet.switch_after_unlock && !sheet.busy)
+        {
+            self.unlock = None;
+            cx.notify();
+        }
+    }
+
+    fn open_passcode(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.host.store().snapshot();
+        let Some(found) = state.profile(profile.as_str()) else {
+            return;
+        };
+        let p = self.look(window).p;
+        let current = found
+            .passcode_enabled
+            .then(|| secure_input("Current passcode", &p, cx));
+        let new = secure_input("New passcode", &p, cx);
+        let confirmation = secure_input("Confirm new passcode", &p, cx);
+        let mut inputs = Vec::new();
+        for input in current.iter().chain([&new, &confirmation]) {
+            inputs.push(cx.subscribe_in(
+                input,
+                window,
+                |layer, _, event, window, cx| match event {
+                    InputEvent::Submit(_) => layer.submit_passcode(false, window, cx),
+                    InputEvent::Cancel => layer.close(cx),
+                    _ => {}
+                },
+            ));
+        }
+        self.remember_opener(window, cx);
+        focus_input(current.as_ref().unwrap_or(&new), window, cx);
+        self.create = None;
+        self.rename = None;
+        self.unlock = None;
+        self.picker = None;
+        self.passcode = Some(PasscodeSheet {
+            profile,
+            current,
+            new,
+            confirmation,
+            busy: false,
+            error: None,
+            _inputs: inputs,
+        });
+        cx.notify();
+    }
+
+    fn submit_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = self.unlock.as_mut() else {
+            return;
+        };
+        if sheet.busy {
+            return;
+        }
+        let profile = sheet.profile.clone();
+        let window_id = self.window_id.clone();
+        let passcode = sheet.input.read(cx).text().to_owned();
+        sheet.busy = true;
+        sheet.error = None;
+        cx.notify();
+        self.run_host_task(
+            window,
+            cx,
+            move |host| host.verify_profile_passcode_and_unlock(window_id, &profile, &passcode),
+            |layer, result, cx| match result {
+                Ok(true) => {
+                    let switch = layer
+                        .unlock
+                        .as_ref()
+                        .and_then(|sheet| sheet.switch_after_unlock.then(|| sheet.profile.clone()));
+                    layer.unlock = None;
+                    if let Some(profile) = switch {
+                        layer.host.dispatch(Action::SwitchProfile {
+                            window: layer.window_id.clone(),
+                            profile,
+                        });
+                    }
+                }
+                Ok(false) => {
+                    if let Some(sheet) = layer.unlock.as_mut() {
+                        sheet.busy = false;
+                        sheet.error = Some("The passcode is incorrect.".to_owned());
+                        sheet
+                            .input
+                            .update(cx, |input, cx| input.set_text(String::new(), true, cx));
+                    }
+                }
+                Err(problem) => {
+                    if let Some(sheet) = layer.unlock.as_mut() {
+                        sheet.busy = false;
+                        sheet.error = Some(problem);
+                    }
+                }
+            },
+        );
+    }
+
+    fn run_host_task<T: Send + 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(Arc<dyn UiHost>) -> T + Send + 'static,
+        finish: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let host = Arc::clone(&self.host);
+        let weak = cx.entity().downgrade();
+        cx.spawn_in(window, async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { work(host) })
+                .await;
+            let _ = weak.update_in(cx, |layer, _, cx| {
+                finish(layer, result, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn submit_passcode(&mut self, remove: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = self.passcode.as_mut() else {
+            return;
+        };
+        if sheet.busy {
+            return;
+        }
+        let current = sheet
+            .current
+            .as_ref()
+            .map(|input| input.read(cx).text().to_owned());
+        let new = if remove {
+            None
+        } else {
+            let passcode = sheet.new.read(cx).text().to_owned();
+            if passcode != sheet.confirmation.read(cx).text() {
+                sheet.error = Some("The passcodes don't match.".to_owned());
+                cx.notify();
+                return;
+            }
+            Some(passcode)
+        };
+        let profile = sheet.profile.clone();
+        let window_id = self.window_id.clone();
+        sheet.busy = true;
+        sheet.error = None;
+        cx.notify();
+        self.run_host_task(
+            window,
+            cx,
+            move |host| {
+                host.configure_profile_passcode(
+                    &window_id,
+                    &profile,
+                    current.as_deref(),
+                    new.as_deref(),
+                )
+            },
+            |layer, result, _| match result {
+                Ok(()) => layer.passcode = None,
+                Err(problem) => {
+                    if let Some(sheet) = layer.passcode.as_mut() {
+                        sheet.busy = false;
+                        sheet.error = Some(problem);
+                    }
+                }
+            },
+        );
     }
 
     fn open_create(
@@ -650,6 +910,139 @@ impl PeopleLayer {
             ],
         )
     }
+
+    fn render_unlock(
+        &self,
+        sheet: &UnlockSheet,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        sheet_frame(
+            "unlock-profile",
+            p,
+            cx,
+            vec![
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::L))
+                    .child(profile_heading(
+                        self.host.as_ref(),
+                        &sheet.profile,
+                        "Unlock Profile",
+                        p,
+                    ))
+                    .child(passcode_notice(
+                        "Enter this profile's passcode to continue.",
+                        p,
+                    ))
+                    .child(create::field(&sheet.input, p))
+                    .children(passcode_error(sheet.error.as_deref(), p))
+                    .into_any_element(),
+                div()
+                    .mt(px(space::XL))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::M))
+                    .when(sheet.switch_after_unlock, |this| {
+                        this.child(
+                            div()
+                                .debug_selector(|| "cancel-profile-unlock".into())
+                                .child(
+                                    PushButton::new("cancel-profile-unlock", "Cancel", p)
+                                        .disabled(sheet.busy)
+                                        .on_click(
+                                            cx.listener(|layer, _, _, cx| layer.cancel_unlock(cx)),
+                                        ),
+                                ),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .justify_end()
+                    .child(
+                        PushButton::new("unlock-profile", "Unlock", p)
+                            .kind(ButtonKind::Primary)
+                            .disabled(sheet.busy)
+                            .on_click(
+                                cx.listener(|layer, _, window, cx| layer.submit_unlock(window, cx)),
+                            ),
+                    )
+                    .into_any_element(),
+            ],
+        )
+    }
+
+    fn render_passcode(
+        &self,
+        sheet: &PasscodeSheet,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let enabled = sheet.current.is_some();
+        let actions =
+            div()
+                .mt(px(space::XL))
+                .flex()
+                .items_center()
+                .gap(px(space::M))
+                .child(div().flex_1())
+                .when(enabled, |this| {
+                    this.child(
+                        PushButton::new("remove-profile-passcode", "Remove Passcode", p)
+                            .kind(ButtonKind::Destructive)
+                            .disabled(sheet.busy)
+                            .on_click(cx.listener(|layer, _, window, cx| {
+                                layer.submit_passcode(true, window, cx)
+                            })),
+                    )
+                })
+                .child(
+                    PushButton::new("profile-passcode-cancel", "Cancel", p)
+                        .disabled(sheet.busy)
+                        .on_click(cx.listener(|layer, _, _, cx| layer.close(cx))),
+                )
+                .child(
+                    PushButton::new("save-profile-passcode", "Save Passcode", p)
+                        .kind(ButtonKind::Primary)
+                        .disabled(sheet.busy)
+                        .on_click(cx.listener(|layer, _, window, cx| {
+                            layer.submit_passcode(false, window, cx)
+                        })),
+                );
+        sheet_frame(
+            "profile-passcode",
+            p,
+            cx,
+            vec![
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::L))
+                    .child(profile_heading(
+                        self.host.as_ref(),
+                        &sheet.profile,
+                        if enabled {
+                            "Change Profile Passcode"
+                        } else {
+                            "Lock Profile with Passcode"
+                        },
+                        p,
+                    ))
+                    .child(passcode_notice(
+                        "Use 4-128 characters. The passcode is stored on this device and isn't synced.",
+                        p,
+                    ))
+                    .when_some(sheet.current.as_ref(), |this, input| {
+                        this.child(create::field(input, p))
+                    })
+                    .child(create::field(&sheet.new, p))
+                    .child(create::field(&sheet.confirmation, p))
+                    .children(passcode_error(sheet.error.as_deref(), p))
+                    .into_any_element(),
+                actions.into_any_element(),
+            ],
+        )
+    }
 }
 
 fn field_style(p: &Palette) -> crate::primitives::text_input::InputStyle {
@@ -661,6 +1054,75 @@ fn field_style(p: &Palette) -> crate::primitives::text_input::InputStyle {
         font_size: crate::primitives::tokens::type_size::body(),
         weight: FontWeight::NORMAL,
     }
+}
+
+fn secure_input(
+    placeholder: &str,
+    p: &Palette,
+    cx: &mut Context<PeopleLayer>,
+) -> Entity<TextInput> {
+    let input = cx.new(|cx| TextInput::new(placeholder, cx));
+    input.update(cx, |input, cx| {
+        input.set_style(field_style(p), cx);
+        input.set_secure(true, cx);
+    });
+    input
+}
+
+fn profile_heading(
+    host: &dyn UiHost,
+    profile_id: &ProfileId,
+    title: &'static str,
+    p: &Palette,
+) -> AnyElement {
+    let profile = host
+        .store()
+        .snapshot()
+        .profile(profile_id.as_str())
+        .cloned();
+    let subtitle = profile
+        .as_ref()
+        .map(|profile| SharedString::from(profile.name.clone()));
+    let leading = profile
+        .as_ref()
+        .map(|profile| crate::profiles::profile_badge(host, profile, 40.));
+    crate::primitives::sheets::dialog_title(title, subtitle, leading, p).into_any_element()
+}
+
+fn passcode_notice(text: &'static str, p: &Palette) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(space::M))
+        .p(px(space::M))
+        .rounded(px(radius::control()))
+        .bg(p.control)
+        .border(px(1.))
+        .border_color(p.field_border)
+        .child(icon(Icon::Lock, 14., p.form_accent))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(crate::primitives::tokens::type_size::caption()))
+                .text_color(p.text_secondary)
+                .child(text),
+        )
+        .into_any_element()
+}
+
+fn passcode_error(error: Option<&str>, p: &Palette) -> Option<AnyElement> {
+    error.map(|error| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .text_size(px(crate::primitives::tokens::type_size::caption()))
+            .text_color(p.destructive)
+            .child(icon(Icon::Warning, 13., p.destructive))
+            .child(error.to_owned())
+            .into_any_element()
+    })
 }
 
 type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
@@ -771,6 +1233,22 @@ impl Render for PeopleLayer {
                 .input
                 .update(cx, |input, cx| input.set_style(field_style(&p), cx));
         }
+        if let Some(sheet) = &self.unlock {
+            sheet
+                .input
+                .update(cx, |input, cx| input.set_style(field_style(&p), cx));
+        }
+        if let Some(sheet) = &self.passcode {
+            sheet
+                .new
+                .update(cx, |input, cx| input.set_style(field_style(&p), cx));
+            sheet
+                .confirmation
+                .update(cx, |input, cx| input.set_style(field_style(&p), cx));
+            if let Some(current) = &sheet.current {
+                current.update(cx, |input, cx| input.set_style(field_style(&p), cx));
+            }
+        }
         if let Some(picker) = &self.picker {
             picker.view.update(cx, |view, cx| view.set_palette(p, cx));
         }
@@ -782,6 +1260,14 @@ impl Render for PeopleLayer {
             .rename
             .as_ref()
             .map(|sheet| self.render_rename(sheet, &p, cx));
+        let unlock = self
+            .unlock
+            .as_ref()
+            .map(|sheet| self.render_unlock(sheet, &p, cx));
+        let passcode = self
+            .passcode
+            .as_ref()
+            .map(|sheet| self.render_passcode(sheet, &p, cx));
         let picker = self.picker.as_ref().map(|picker| {
             div()
                 .id("icon-picker-layer")
@@ -804,6 +1290,8 @@ impl Render for PeopleLayer {
                 .inset_0()
                 .children(create)
                 .children(rename)
+                .children(unlock)
+                .children(passcode)
                 .children(picker),
         )
         .with_priority(3)

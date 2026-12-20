@@ -16,6 +16,14 @@ pub fn icon_title(has_icon: bool) -> &'static str {
     }
 }
 
+pub(crate) fn passcode_action_label(enabled: bool) -> &'static str {
+    if enabled {
+        "Change Passcode…"
+    } else {
+        "Lock with Passcode…"
+    }
+}
+
 pub fn profile_item_menu(
     state: &BrowserState,
     profile: &ProfileId,
@@ -58,6 +66,13 @@ pub fn profile_item_menu(
             MenuEntry::submenu("profile-color", "Color", Some(Icon::Palette), colors),
         ],
         vec![
+            MenuItem::new(
+                "profile-passcode",
+                passcode_action_label(found.passcode_enabled),
+            )
+            .icon(Icon::Lock)
+            .msg(Msg::People(PeopleMsg::ConfigurePasscode(profile.clone())))
+            .entry(),
             MenuItem::new("profile-settings", "Profile Settings…")
                 .icon(Icon::Gear)
                 .msg(Msg::ProfileSettings(profile.clone()))
@@ -91,7 +106,14 @@ mod tests {
         let menu = profile_item_menu(&state, &id, None);
         assert_eq!(
             titles(&menu),
-            vec!["Rename…", "Add Icon…", "Color", "-", "Profile Settings…"]
+            vec![
+                "Rename…",
+                "Add Icon…",
+                "Color",
+                "-",
+                "Lock with Passcode…",
+                "Profile Settings…"
+            ]
         );
         let Some(MenuEntry::Submenu(colors)) = find(&menu, &["Color"]) else {
             panic!("no color submenu");
@@ -105,7 +127,7 @@ mod tests {
         profile.theme = Some(Arc::new(ardia_theme::ProfileTheme::starting(
             ProfileColor::Blue.spec().swatch,
         )));
-        Arc::make_mut(&mut state.profiles).insert(id.clone(), Arc::new(profile));
+        Arc::make_mut(&mut state.profiles).insert(id.clone(), Arc::new(profile.clone()));
         assert!(
             matches!(
                 find(&profile_item_menu(&state, &id, None), &["Color", "Blue"]),
@@ -116,6 +138,13 @@ mod tests {
         assert_eq!(
             titles(&profile_item_menu(&state, &id, None))[1],
             "Change Icon…"
+        );
+        profile.passcode_enabled = true;
+        Arc::make_mut(&mut state.profiles).insert(id.clone(), Arc::new(profile));
+        assert!(
+            titles(&profile_item_menu(&state, &id, None))
+                .iter()
+                .any(|title| title == "Change Passcode…")
         );
         assert!(profile_item_menu(&state, &ProfileId::new("gone"), None).is_empty());
     }

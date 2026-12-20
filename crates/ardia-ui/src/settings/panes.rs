@@ -3137,6 +3137,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 .into_any_element()
         }
         Custom::ProfileIcon => crate::settings::profiles::icon_control(view),
+        Custom::ProfilePasscode => crate::settings::profiles::passcode_control(view),
         Custom::ProfileSync => crate::settings::profiles::sync_toggle(view),
         Custom::ProfileName => crate::primitives::controls::field_box(&view.look.p)
             .debug_selector(|| "profile-name".into())

@@ -299,6 +299,35 @@ pub fn icon_control(view: &SettingsWindowView) -> AnyElement {
         .into_any_element()
 }
 
+pub fn passcode_control(view: &SettingsWindowView) -> AnyElement {
+    let p = view.look.p;
+    let Some(profile) = selected_profile(view) else {
+        return div().into_any_element();
+    };
+    let enabled = view
+        .state
+        .profile(profile.as_str())
+        .is_some_and(|found| found.passcode_enabled);
+    let emit = view.emit.clone();
+    div()
+        .debug_selector(|| "profile-passcode-setting".into())
+        .child(
+            PushButton::new(
+                "profile-passcode-setting",
+                crate::profiles::menu::passcode_action_label(enabled),
+                &p,
+            )
+            .on_click(move |_, window, cx| {
+                emit.send(
+                    Msg::People(PeopleMsg::ConfigurePasscode(profile.clone())),
+                    window,
+                    cx,
+                )
+            }),
+        )
+        .into_any_element()
+}
+
 pub fn shared_data_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     let p = view.look.p;
     let Some(profile) = selected_profile(view) else {
